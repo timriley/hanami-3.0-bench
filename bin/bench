@@ -1,0 +1,100 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+# The one command to run. Runs the benchmarks and prints a combined report.
+#
+#   bin/bench                 # everything (micro + full, in-process & HTTP)
+#   bin/bench --quick         # 1 trial, fewer HTTP requests, a fast smoke run
+#   bin/bench micro full      # just the named suites
+#   bin/bench --trials 5      # override trial count
+#   bin/bench --help
+#
+# Suites: micro, micro-http, full, full-http (or "all", the default)
+
+require_relative "../config"
+
+BENCH_DIR = File.join(BenchConfig::ROOT, "bench")
+
+SUITES = {
+  "micro"      => {script: "run.rb", desc: "in-process action + view micro-benchmarks", http: false },
+  "micro-http" => {script: "http_run.rb", desc: "HTTP throughput, minimal action", http: true },
+  "full"       => {script: "fullstack_run.rb", desc: "in-process full-stack /work (the headline)", http: false },
+  "full-http"  => {script: "fullstack_http_run.rb", desc: "HTTP throughput, full-stack /work", http: true }
+}
+DEFAULT_ORDER = %w[micro full micro-http full-http]
+
+def die(msg)
+  warn msg
+  exit 1
+end
+
+# --- parse args -------------------------------------------------------------
+quick = false
+trials = nil
+selected = []
+args = ARGV.dup
+until args.empty?
+  arg = args.shift
+  case arg
+  when "--help", "-h"
+    puts <<~HELP
+      Usage: bin/bench [SUITES...] [options]
+
+      Suites (default: all): #{SUITES.keys.join(", ")}
+      Options:
+        --quick         1 trial and fewer HTTP requests (fast smoke run)
+        --trials N      number of trials per in-process cell
+        -h, --help      this message
+
+      Comparing: #{BenchConfig.sides.map { |s| "#{s[:label]} (#{s[:dir]})" }.join(" vs ")}
+    HELP
+    exit 0
+  when "--quick" then quick = true
+  when "--trials" then trials = Integer(args.shift || die("--trials needs a number"))
+  when "all" then selected.concat(DEFAULT_ORDER)
+  when *SUITES.keys then selected << arg
+  else die("unknown argument #{arg.inspect} (try --help)")
+  end
+end
+selected = DEFAULT_ORDER if selected.empty?
+selected = DEFAULT_ORDER.select { |s| selected.include?(s) } # de-dupe, keep order
+
+# --- environment for child runners ------------------------------------------
+child_env = {}
+if quick
+  child_env["TRIALS"] = "1"
+  child_env["REQUESTS"] = "5000"
+end
+child_env["TRIALS"] = trials.to_s if trials
+
+have_ab = system("which", "ab", out: File::NULL, err: File::NULL)
+
+# --- run --------------------------------------------------------------------
+sides = BenchConfig.sides
+puts "=" * 72
+puts "Hanami benchmark harness: #{sides.map { |s| s[:label] }.join(" vs ")}"
+puts "Ruby #{RUBY_VERSION}, #{quick ? "quick mode" : "full run"}, suites: #{selected.join(", ")}"
+puts "=" * 72
+
+failures = []
+selected.each do |key|
+  suite = SUITES.fetch(key)
+  if suite[:http] && !have_ab
+    puts "\nskipping #{key}: #{suite[:desc]} (ApacheBench `ab` not found, see bin/setup)"
+    next
+  end
+
+  puts "\n#{'-' * 72}\n> #{key}: #{suite[:desc]}\n#{'-' * 72}"
+  unless system(child_env, "ruby", File.join(BENCH_DIR, suite[:script]))
+    failures << key
+    warn "  (#{key} failed)"
+  end
+end
+
+puts "\n#{'=' * 72}"
+if failures.empty?
+  puts "Done. Machine-readable results are in results/."
+else
+  puts "Done, but these suites failed: #{failures.join(", ")}"
+  exit 1
+end

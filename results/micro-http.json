@@ -1,0 +1,16 @@
+{
+  "baseline": {
+    "label": "2.3",
+    "rps": 9412.21,
+    "p50_ms": 1,
+    "p99_ms": 2,
+    "failed": 0
+  },
+  "candidate": {
+    "label": "3.0",
+    "rps": 11436.64,
+    "p50_ms": 1,
+    "p99_ms": 1,
+    "failed": 0
+  }
+}

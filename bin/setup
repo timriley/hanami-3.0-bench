@@ -1,0 +1,69 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+# Gets a fresh checkout ready:
+#   1. Check prerequisites (Ruby, bundler, ApacheBench).
+#   2. Install the bundle for each app.
+#
+#   bin/setup
+
+require_relative "../config"
+
+ok = true
+
+def say(status, msg)
+  mark = { ok: "\e[32m✓\e[0m", warn: "\e[33m!\e[0m", err: "\e[31m✗\e[0m" }.fetch(status)
+  puts "#{mark} #{msg}"
+end
+
+puts "Checking prerequisites..."
+
+# Ruby. Compare against .ruby-version if it's there; this is only a warning.
+wanted = File.exist?(File.join(BenchConfig::ROOT, ".ruby-version")) &&
+         File.read(File.join(BenchConfig::ROOT, ".ruby-version")).strip
+if wanted && !RUBY_VERSION.start_with?(wanted)
+  say :warn, "Ruby #{RUBY_VERSION} (repo uses #{wanted}; the two sides only compare on the same Ruby)"
+else
+  say :ok, "Ruby #{RUBY_VERSION}"
+end
+
+# Bundler.
+if system("bundle", "--version", out: File::NULL, err: File::NULL)
+  say :ok, "bundler present"
+else
+  say :err, "bundler not found. Install it with `gem install bundler`"
+  ok = false
+end
+
+# ApacheBench, needed only for the HTTP benchmarks.
+if system("which", "ab", out: File::NULL, err: File::NULL)
+  say :ok, "ab (ApacheBench) present"
+else
+  say :warn, "ab (ApacheBench) not found, so the HTTP benchmarks will be skipped"
+  puts "    macOS: comes with the OS (/usr/sbin/ab); make sure /usr/sbin is on PATH"
+  puts "    Debian/Ubuntu: sudo apt-get install apache2-utils"
+  puts "    Fedora: sudo dnf install httpd-tools"
+end
+
+puts
+puts "Installing app bundles..."
+BenchConfig.sides.each do |side|
+  dir = BenchConfig.app_path(side)
+  print "  bundle install (#{side[:label]}, #{side[:dir]})... "
+  if system({ "BUNDLE_GEMFILE" => File.join(dir, "Gemfile") },
+            "bundle", "install", chdir: dir, out: File::NULL, err: File::NULL)
+    puts "done"
+  else
+    puts "FAILED"
+    say :err, "bundle install failed for #{side[:dir]}. Run it there to see why."
+    ok = false
+  end
+end
+
+puts
+if ok
+  say :ok, "All set. Run `bin/bench` (or `bin/bench --quick`)."
+else
+  say :err, "Setup hit problems, see above."
+  exit 1
+end

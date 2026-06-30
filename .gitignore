@@ -1,0 +1,6 @@
+.bundle/
+tmp/
+log/
+*.gem
+.env*.local
+.ruby-lsp/

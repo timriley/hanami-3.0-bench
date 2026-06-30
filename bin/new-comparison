@@ -1,0 +1,62 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+# Rebuilds the two benchmark apps from scratch for whatever versions config.rb names right now. Use
+# it when moving the harness to a new pair (say after editing config.rb to compare 3.0 and 3.1):
+#
+#   1. Edit config.rb: set the baseline/candidate gem versions.
+#   2. bin/new-comparison # generates apps/baseline + apps/candidate
+#   3. bin/setup && bin/bench
+#
+# For each side it generates a stock app with that side's hanami-cli, moves it into place under
+# apps/, then scaffolds the same component graph into it. Both apps are generated with the app name
+# "bench", so they share the `Bench` namespace (see config.rb).
+#
+# This is the least-tested script here, since it shells out to `hanami new` over the network. It
+# won't overwrite existing apps unless you pass --force.
+
+require_relative "../config"
+require "fileutils"
+require "tmpdir"
+
+force = ARGV.include?("--force")
+SCAFFOLD = File.join(BenchConfig::ROOT, "bench", "scaffold_graph.rb")
+
+def run!(env, *cmd, chdir:)
+  ok = system(env, *cmd, chdir: chdir)
+  abort "command failed: #{cmd.join(' ')}" unless ok
+end
+
+BenchConfig.sides.each do |side|
+  dest = BenchConfig.app_path(side)
+  if Dir.exist?(dest) && !force
+    abort "#{side[:dir]} already exists, pass --force to regenerate it"
+  end
+
+  puts "\n== generating #{side[:label]} app (#{side[:dir]}) =="
+  Dir.mktmpdir("hanami-bench-gen") do |tmp|
+    # A throwaway bundle that gives us the right `hanami new` for this side.
+    File.write(File.join(tmp, "Gemfile"), <<~GEMFILE)
+      source "https://rubygems.org"
+      gem "#{side[:hanami_gem][0]}", "#{side[:hanami_gem][1]}"
+      gem "#{side[:cli_gem][0]}", "#{side[:cli_gem][1]}"
+    GEMFILE
+    gemfile = File.join(tmp, "Gemfile")
+    env = { "BUNDLE_GEMFILE" => gemfile }
+
+    run!(env, "bundle", "install", chdir: tmp)
+    # App name "bench" gives us the Bench namespace, shared by both sides.
+    run!(env, "bundle", "exec", "hanami", "new", "bench", *side[:new_flags], chdir: tmp)
+
+    generated = File.join(tmp, "bench")
+    FileUtils.rm_rf(dest) if force && Dir.exist?(dest)
+    FileUtils.mkdir_p(File.dirname(dest))
+    FileUtils.mv(generated, dest)
+  end
+
+  # Scaffold the identical component graph into the freshly generated app.
+  run!({}, "ruby", SCAFFOLD, dest, chdir: BenchConfig::ROOT)
+  puts "   wrote #{side[:dir]}"
+end
+
+puts "\nDone. Now run: bin/setup && bin/bench"
